@@ -12,6 +12,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime/debug"
 
 	"github.com/devarashs/netforge/internal/certtool"
 	"github.com/devarashs/netforge/internal/cli"
@@ -27,11 +28,42 @@ var (
 	date    = "unknown"
 )
 
+// versionInfo prefers the values stamped in at link time (release builds) and
+// falls back to Go's module build info, so a binary produced by
+// `go install ...@v0.1.1` still reports its real version, commit and date.
+func versionInfo() (v, c, d string) {
+	v, c, d = version, commit, date
+	if v != "dev" {
+		return v, c, d
+	}
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return v, c, d
+	}
+	if info.Main.Version != "" && info.Main.Version != "(devel)" {
+		v = info.Main.Version
+	}
+	for _, s := range info.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			if len(s.Value) >= 7 {
+				c = s.Value[:7]
+			} else if s.Value != "" {
+				c = s.Value
+			}
+		case "vcs.time":
+			d = s.Value
+		}
+	}
+	return v, c, d
+}
+
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "version", "-version", "--version":
-			fmt.Printf("netforge %s (commit %s, built %s)\n", version, commit, date)
+			v, c, d := versionInfo()
+			fmt.Printf("netforge %s (commit %s, built %s)\n", v, c, d)
 			return
 		}
 	}
