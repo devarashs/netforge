@@ -265,8 +265,10 @@ type expiryResult struct {
 // returns an error unless every certificate was read and has at least warn
 // days left. An unverified certificate is marked but is not a failure, because
 // self-signed ones are normal on private networks.
+// Targets that an interruption left unchecked are listed as errors, so that the
+// output never looks complete when it is not.
 func expiry(ctx context.Context, w io.Writer, in *inspector, targets []string, warn int, asJSON bool) error {
-	all := make([]*expiryResult, len(targets)) // nil if interrupted
+	results := make([]*expiryResult, len(targets))
 	sem := make(chan struct{}, maxConns)
 	var wg sync.WaitGroup
 	for i, target := range targets {
@@ -276,21 +278,13 @@ func expiry(ctx context.Context, w io.Writer, in *inspector, targets []string, w
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			r, err := in.inspect(ctx, target)
-			if errors.Is(err, errInterrupted) {
-				return
-			}
-			all[i] = newExpiryResult(target, r, err, warn)
+			results[i] = newExpiryResult(target, r, err, warn)
 		}()
 	}
 	wg.Wait()
 
-	results := []*expiryResult{}
 	failed := 0
-	for _, r := range all {
-		if r == nil {
-			continue
-		}
-		results = append(results, r)
+	for _, r := range results {
 		if r.Status != statusOK {
 			failed++
 		}
@@ -304,8 +298,8 @@ func expiry(ctx context.Context, w io.Writer, in *inspector, targets []string, w
 			fmt.Fprintln(w, printable(r.String()))
 		}
 	}
-	if len(results) < len(targets) {
-		return fmt.Errorf("%w: checked %d of %d targets", errInterrupted, len(results), len(targets))
+	if ctx.Err() != nil {
+		return errInterrupted
 	}
 	if failed > 0 {
 		return fmt.Errorf("%d of %d targets need attention", failed, len(targets))

@@ -254,11 +254,11 @@ func TestCancelled(t *testing.T) {
 		targets[i] = addr
 	}
 	var out bytes.Buffer
-	if err := expiry(ctx, &out, in, targets, 0, false); err == nil || !strings.Contains(err.Error(), "checked 0 of 30") {
+	if err := expiry(ctx, &out, in, targets, 0, false); err == nil || !strings.Contains(err.Error(), "interrupted") {
 		t.Errorf("expiry: err = %v, want interrupted", err)
 	}
-	if out.Len() != 0 {
-		t.Errorf("interrupted checks were reported as results:\n%s", out.String())
+	if n := strings.Count(out.String(), " ERROR    interrupted\n"); n != len(targets) {
+		t.Errorf("%d of %d unchecked targets are listed as interrupted:\n%s", n, len(targets), out.String())
 	}
 	if d := time.Since(start); d > testTimeout {
 		t.Errorf("took %s", d)
