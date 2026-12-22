@@ -73,17 +73,21 @@ func serialNumber() (*big.Int, error) {
 	return rand.Int(rand.Reader, limit)
 }
 
-// writePEM writes a single PEM block to path with the given permission.
-func writePEM(path, blockType string, der []byte, perm os.FileMode) error {
-	return atomicfile.Write(path, pem.EncodeToMemory(&pem.Block{Type: blockType, Bytes: der}), perm)
-}
-
-func writeKey(path string, key crypto.PrivateKey) error {
-	der, err := x509.MarshalPKCS8PrivateKey(key)
+// writePair writes <base>.pem and <base>.key. The key comes last: should replacing
+// it fail, the previous key, which may be a CA's, still exists.
+func writePair(base string, certDER []byte, key crypto.PrivateKey) error {
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
 		return err
 	}
-	return writePEM(path, "PRIVATE KEY", der, 0o600)
+	return atomicfile.WriteAll(
+		atomicfile.File{Path: base + ".pem", Data: encodePEM("CERTIFICATE", certDER), Perm: 0o644},
+		atomicfile.File{Path: base + ".key", Data: encodePEM("PRIVATE KEY", keyDER), Perm: 0o600},
+	)
+}
+
+func encodePEM(blockType string, der []byte) []byte {
+	return pem.EncodeToMemory(&pem.Block{Type: blockType, Bytes: der})
 }
 
 // parseHosts splits the comma-separated -dns and -ip values. An invalid address
@@ -146,10 +150,7 @@ func caCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
-			if err := writePEM(*out+".pem", "CERTIFICATE", der, 0o644); err != nil {
-				return err
-			}
-			if err := writeKey(*out+".key", priv); err != nil {
+			if err := writePair(*out, der, priv); err != nil {
 				return err
 			}
 			fmt.Printf("wrote CA certificate %s.pem and private key %s.key\n", *out, *out)
@@ -218,10 +219,7 @@ func serverCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
-			if err := writePEM(*out+".pem", "CERTIFICATE", der, 0o644); err != nil {
-				return err
-			}
-			if err := writeKey(*out+".key", priv); err != nil {
+			if err := writePair(*out, der, priv); err != nil {
 				return err
 			}
 			signedBy := "self-signed"

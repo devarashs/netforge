@@ -137,6 +137,19 @@ Files from v0.1.x use `"NFE1" || salt(16) || nonce(12) || ciphertext+tag` with a
 fixed 200,000 iterations. They still decrypt; to upgrade one, decrypt it and encrypt
 it again. Releases before `NFE2` cannot read new files.
 
+### Output files
+
+`cert` and `crypto` write each output file to a temporary file in the same folder and
+then move it into place, so a failed or interrupted write leaves the previous file
+intact. A certificate and its key are both prepared before either is replaced. This has
+some consequences:
+
+- The folder must be writable, not only the file.
+- If the program is killed while writing, a `.netforge-*.tmp` file can remain. It may
+  hold decrypted data or a key, so delete it.
+- If the output file has hard links, the other names keep the old contents.
+- On Windows, a file that another program has open may be refused.
+
 ### net — diagnostics
 
 ```bash

@@ -48,8 +48,8 @@ func writeAll(path string, data []byte) error {
 	return atomicfile.Write(path, data, 0o600)
 }
 
-func writePEMFile(path, blockType string, der []byte, perm os.FileMode) error {
-	return atomicfile.Write(path, pem.EncodeToMemory(&pem.Block{Type: blockType, Bytes: der}), perm)
+func encodePEM(blockType string, der []byte) []byte {
+	return pem.EncodeToMemory(&pem.Block{Type: blockType, Bytes: der})
 }
 
 func trimSpace(b []byte) string { return strings.TrimSpace(string(b)) }

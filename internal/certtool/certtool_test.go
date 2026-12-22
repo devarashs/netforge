@@ -262,3 +262,29 @@ func TestServerWithoutIPs(t *testing.T) {
 		t.Errorf("IP addresses = %v, want none", ips)
 	}
 }
+
+// If the key cannot be written, the certificate must not change either: the two
+// would no longer match.
+func TestFailedKeyKeepsCertificate(t *testing.T) {
+	for _, cmd := range []string{"ca", "server"} {
+		t.Run(cmd, func(t *testing.T) {
+			dir := t.TempDir()
+			base := filepath.Join(dir, "out")
+			if err := os.WriteFile(base+".pem", []byte("keep me"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(base+".key", 0o700); err != nil { // a folder cannot be overwritten
+				t.Fatal(err)
+			}
+			if err := run(cmd, "-out", base); err == nil {
+				t.Error("expected an error")
+			}
+			if got, err := os.ReadFile(base + ".pem"); err != nil || string(got) != "keep me" {
+				t.Errorf("the certificate changed to %q (%v)", got, err)
+			}
+			if files, _ := os.ReadDir(dir); len(files) != 2 {
+				t.Errorf("files left behind: %v", files)
+			}
+		})
+	}
+}
