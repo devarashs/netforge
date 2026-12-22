@@ -152,6 +152,9 @@ func TestScanCancelled(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "checked 1 of 1000 ports") {
 		t.Errorf("err = %v, want an interrupted scan with 1 port checked", err)
 	}
+	if !strings.HasSuffix(out.String(), "scan interrupted: checked 1 of 1000 ports\n") {
+		t.Errorf("the output does not say that it is incomplete:\n%s", out.String())
+	}
 	if !strings.Contains(out.String(), "/tcp open") {
 		t.Errorf("the port found before cancellation is missing:\n%s", out.String())
 	}

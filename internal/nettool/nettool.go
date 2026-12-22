@@ -184,6 +184,8 @@ func scan(ctx context.Context, w io.Writer, dial dialFunc, host string, ports []
 		fmt.Fprintf(w, "  %5d/tcp open  %s\n", p, knownService(p))
 	}
 	if checked < len(ports) {
+		// Also on w, so that redirected output does not look complete.
+		fmt.Fprintf(w, "scan interrupted: checked %d of %d ports\n", checked, len(ports))
 		return fmt.Errorf("scan interrupted: checked %d of %d ports", checked, len(ports))
 	}
 	return nil
