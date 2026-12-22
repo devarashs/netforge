@@ -86,7 +86,10 @@ func writeKey(path string, key crypto.PrivateKey) error {
 	return writePEM(path, "PRIVATE KEY", der, 0o600)
 }
 
-func parseHosts(dns, ips string) ([]string, []net.IP) {
+// parseHosts splits the comma-separated -dns and -ip values. An invalid address
+// is an error: leaving it out would issue a certificate that lacks a name the
+// user asked for.
+func parseHosts(dns, ips string) ([]string, []net.IP, error) {
 	var names []string
 	var addrs []net.IP
 	for _, d := range strings.Split(dns, ",") {
@@ -96,12 +99,14 @@ func parseHosts(dns, ips string) ([]string, []net.IP) {
 	}
 	for _, s := range strings.Split(ips, ",") {
 		if s = strings.TrimSpace(s); s != "" {
-			if ip := net.ParseIP(s); ip != nil {
-				addrs = append(addrs, ip)
+			ip := net.ParseIP(s)
+			if ip == nil {
+				return nil, nil, fmt.Errorf("invalid IP address %q in -ip", s)
 			}
+			addrs = append(addrs, ip)
 		}
 	}
-	return names, addrs
+	return names, addrs, nil
 }
 
 func caCmd() *cli.Command {
@@ -171,6 +176,10 @@ func serverCmd() *cli.Command {
 			if err := fs.Parse(args); err != nil {
 				return err
 			}
+			names, addrs, err := parseHosts(*dns, *ips)
+			if err != nil {
+				return err
+			}
 
 			priv, pub, err := generateKey(*keyType)
 			if err != nil {
@@ -180,7 +189,6 @@ func serverCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
-			names, addrs := parseHosts(*dns, *ips)
 			tmpl := &x509.Certificate{
 				SerialNumber: serial,
 				Subject:      pkix.Name{CommonName: *cn, Organization: []string{*org}},
