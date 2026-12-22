@@ -49,7 +49,7 @@ CI builds and tests every change on Linux, macOS and Windows. These features dif
 | ------- | ----- | ----- | ------- |
 | `stress icmp` (raw socket) | root | root | Administrator |
 | `stress syn` (raw socket) | root | not supported | not supported |
-| New key and `crypto` output files are private to you | yes (mode 0600) | yes (mode 0600) | no: they inherit the folder's permissions |
+| New key and `crypto` output files (except public keys) are private to you | yes (mode 0600) | yes (mode 0600) | no: they inherit the folder's permissions |
 
 CI does not run the raw-socket commands, because they need elevated rights.
 
@@ -59,8 +59,8 @@ Releases are automated. Every push to `main` runs CI on Linux, macOS and Windows
 (gofmt, `go vet`, race-enabled tests, build). Separately, the release workflow
 repeats vet and the tests on Linux; if they pass, it computes the next
 [semantic version](https://semver.org) and publishes a GitHub Release with
-cross-compiled binaries (linux/darwin/windows, amd64/arm64) and a
-`checksums.txt`.
+cross-compiled binaries (Linux and macOS for amd64 and arm64, Windows for amd64)
+and a `checksums.txt`.
 
 The version bump is derived from the commit messages since the last tag
 ([Conventional Commits](https://www.conventionalcommits.org)):
