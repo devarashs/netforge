@@ -37,6 +37,13 @@ func put(t *testing.T, path, content string) {
 	}
 }
 
+func setFill(t *testing.T, f func(*os.File, []byte) error) {
+	t.Helper()
+	old := fill
+	fill = f
+	t.Cleanup(func() { fill = old })
+}
+
 func TestWrite(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "out")
@@ -59,20 +66,20 @@ func TestWriteRelativePath(t *testing.T) {
 
 func TestFailedWriteChangesNothing(t *testing.T) {
 	full := errors.New("disk full")
-	fill := func(f *os.File) error {
+	setFill(t, func(f *os.File, _ []byte) error {
 		if _, err := f.WriteString("partial"); err != nil {
 			t.Error(err)
 		}
 		return full
-	}
+	})
 	dir := t.TempDir()
-	if err := write(filepath.Join(dir, "new"), 0o600, fill); !errors.Is(err, full) {
+	if err := Write(filepath.Join(dir, "new"), nil, 0o600); !errors.Is(err, full) {
 		t.Errorf("err = %v, want %v", err, full)
 	}
 	checkDir(t, dir, nil)
 
 	put(t, filepath.Join(dir, "old"), "keep me")
-	if err := write(filepath.Join(dir, "old"), 0o600, fill); !errors.Is(err, full) {
+	if err := Write(filepath.Join(dir, "old"), nil, 0o600); !errors.Is(err, full) {
 		t.Errorf("err = %v, want %v", err, full)
 	}
 	checkDir(t, dir, map[string]string{"old": "keep me"})
@@ -130,4 +137,25 @@ func TestWriteErrors(t *testing.T) {
 		t.Error("writing into a missing folder succeeded")
 	}
 	checkDir(t, dir, nil)
+}
+
+func TestWriteAll(t *testing.T) {
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	put(t, a, "old")
+	if err := WriteAll(File{a, []byte("new a"), 0o600}, File{b, []byte("new b"), 0o600}); err != nil {
+		t.Fatal(err)
+	}
+	checkDir(t, dir, map[string]string{"a": "new a", "b": "new b"})
+}
+
+// A problem with the second file must not replace the first.
+func TestWriteAllChangesNothingOnFailure(t *testing.T) {
+	dir := t.TempDir()
+	a := filepath.Join(dir, "a")
+	put(t, a, "keep me")
+	if err := WriteAll(File{a, []byte("new"), 0o600}, File{filepath.Join(dir, "missing", "b"), nil, 0o600}); err == nil {
+		t.Error("writing into a missing folder succeeded")
+	}
+	checkDir(t, dir, map[string]string{"a": "keep me"})
 }
