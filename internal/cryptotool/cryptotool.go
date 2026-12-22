@@ -28,11 +28,9 @@ import (
 )
 
 const (
-	magic      = "NFE1" // netforge encryption format v1
-	saltLen    = 16
-	nonceLen   = 12
-	keyLen     = 32      // AES-256
-	pbkdf2Iter = 200_000 // PBKDF2-HMAC-SHA256 iterations
+	saltLen  = 16
+	nonceLen = 12
+	keyLen   = 32 // AES-256
 )
 
 // Command returns the "crypto" command group.
@@ -196,28 +194,11 @@ func encryptCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
-
-			salt := make([]byte, saltLen)
-			nonce := make([]byte, nonceLen)
-			if _, err := rand.Read(salt); err != nil {
-				return err
-			}
-			if _, err := rand.Read(nonce); err != nil {
-				return err
-			}
-			key := pbkdf2SHA256(passphrase, salt, pbkdf2Iter, keyLen)
-			gcm, err := newGCM(key)
+			enc, err := encryptData(passphrase, plaintext)
 			if err != nil {
 				return err
 			}
-			ct := gcm.Seal(nil, nonce, plaintext, nil)
-
-			var buf []byte
-			buf = append(buf, []byte(magic)...)
-			buf = append(buf, salt...)
-			buf = append(buf, nonce...)
-			buf = append(buf, ct...)
-			return writeAll(*out, buf)
+			return writeAll(*out, enc)
 		},
 	}
 }
@@ -242,21 +223,9 @@ func decryptCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
-			header := len(magic) + saltLen + nonceLen
-			if len(data) < header || string(data[:len(magic)]) != magic {
-				return fmt.Errorf("input is not netforge-encrypted data")
-			}
-			salt := data[len(magic) : len(magic)+saltLen]
-			nonce := data[len(magic)+saltLen : header]
-			ct := data[header:]
-			key := pbkdf2SHA256(passphrase, salt, pbkdf2Iter, keyLen)
-			gcm, err := newGCM(key)
+			pt, err := decryptData(passphrase, data)
 			if err != nil {
 				return err
-			}
-			pt, err := gcm.Open(nil, nonce, ct, nil)
-			if err != nil {
-				return fmt.Errorf("decryption failed: wrong passphrase or corrupted data")
 			}
 			return writeAll(*out, pt)
 		},

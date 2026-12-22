@@ -112,7 +112,7 @@ netforge crypto hash -algo sha256 -file ./bigfile.iso
 netforge crypto rand -bytes 32 -format base64
 netforge crypto rand -password
 
-# AES-256-GCM with a passphrase (PBKDF2-HMAC-SHA256, 200k iterations)
+# AES-256-GCM with a passphrase (PBKDF2-HMAC-SHA256, 600k iterations)
 netforge crypto encrypt -in secret.txt -out secret.enc -pass 's3cr3t'
 netforge crypto decrypt -in secret.enc -pass 's3cr3t'
 # ...or read the passphrase from NETFORGE_PASS instead of the command line
@@ -122,8 +122,20 @@ netforge crypto rsa-keygen -bits 3072 -out id
 echo "hi" | netforge crypto rsa-encrypt -pub id.pub.pem | netforge crypto rsa-decrypt -priv id.pem
 ```
 
-The encrypted file format is `"NFE1" || salt(16) || nonce(12) || ciphertext+tag`.
-GCM authenticates the data, so tampering or a wrong passphrase fails cleanly.
+New files use the `NFE2` format:
+
+```
+"NFE2" || kdf(1) || iterations(4, big endian) || salt(16) || nonce(12) || ciphertext+tag
+```
+
+`kdf` is 1 for PBKDF2-HMAC-SHA256. The count is stored in the file, so the default
+can rise without breaking older files; `decrypt` accepts 600,000 to 10,000,000 and
+refuses anything else before doing any work. GCM authenticates the data and the
+whole header, so tampering or a wrong passphrase fails cleanly.
+
+Files from v0.1.x use `"NFE1" || salt(16) || nonce(12) || ciphertext+tag` with a
+fixed 200,000 iterations. They still decrypt; to upgrade one, decrypt it and encrypt
+it again. Releases before `NFE2` cannot read new files.
 
 ### net — diagnostics
 
