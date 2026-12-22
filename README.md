@@ -135,6 +135,10 @@ netforge net dns     -name example.com -type mx
 netforge net ifaces
 ```
 
+`monitor` checks up to 100 targets at the same time and prints them in the order
+given. Ctrl+C stops `scan`, `ping` and `monitor` promptly; an interrupted `scan`
+lists the open ports found so far and exits with an error, because it is incomplete.
+
 ## Design notes
 
 - **No dependencies.** The whole thing imports only `std`. PBKDF2 is implemented
