@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/devarashs/netforge/internal/atomicfile"
 	"github.com/devarashs/netforge/internal/cli"
 )
 
@@ -74,12 +75,7 @@ func serialNumber() (*big.Int, error) {
 
 // writePEM writes a single PEM block to path with the given permission.
 func writePEM(path, blockType string, der []byte, perm os.FileMode) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return pem.Encode(f, &pem.Block{Type: blockType, Bytes: der})
+	return atomicfile.Write(path, pem.EncodeToMemory(&pem.Block{Type: blockType, Bytes: der}), perm)
 }
 
 func writeKey(path string, key crypto.PrivateKey) error {
