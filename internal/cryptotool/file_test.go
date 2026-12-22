@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -174,5 +175,43 @@ func TestPassphraseSource(t *testing.T) {
 	}
 	if got, err := decryptFile(t, enc, testPass); err != nil || string(got) != "secret" {
 		t.Errorf("decrypt = %q, %v", got, err)
+	}
+}
+
+func TestOutputFileMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no Unix permission bits")
+	}
+	dir := t.TempDir()
+	enc, dec := filepath.Join(dir, "out.enc"), filepath.Join(dir, "out.txt")
+	if err := run("encrypt", "-in", writeTemp(t, []byte("secret")), "-out", enc, "-pass", testPass); err != nil {
+		t.Fatal(err)
+	}
+	if err := run("decrypt", "-in", enc, "-out", dec, "-pass", testPass); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{enc, dec} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if perm := info.Mode().Perm(); perm != 0o600 {
+			t.Errorf("%s mode = %o, want 600", filepath.Base(path), perm)
+		}
+	}
+}
+
+func TestFailedDecryptKeepsExistingOutput(t *testing.T) {
+	in := writeTemp(t, encryptFile(t, []byte("secret")))
+	out := writeTemp(t, []byte("already here"))
+	if err := run("decrypt", "-in", in, "-out", out, "-pass", "not the passphrase"); err == nil {
+		t.Fatal("decrypt accepted a wrong passphrase")
+	}
+	got, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "already here" {
+		t.Errorf("failed decrypt changed the existing output file to %q", got)
 	}
 }
