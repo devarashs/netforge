@@ -41,11 +41,24 @@ netforge version   # prints version, commit and build date
 
 Go 1.24+ required. No `go.sum`, no modules to download — it builds offline.
 
+### Platform support
+
+CI builds and tests every change on Linux, macOS and Windows. These features differ:
+
+| Feature | Linux | macOS | Windows |
+| ------- | ----- | ----- | ------- |
+| `stress icmp` (raw socket) | root | root | Administrator |
+| `stress syn` (raw socket) | root | not supported | not supported |
+| New key and `crypto` output files are private to you | yes (mode 0600) | yes (mode 0600) | no: they inherit the folder's permissions |
+
+CI does not run the raw-socket commands, because they need elevated rights.
+
 ## Releases & versioning
 
-Releases are automated. Every push to `main` runs CI (gofmt, `go vet`,
-race-enabled tests, build); if it's green, the release workflow computes the
-next [semantic version](https://semver.org) and publishes a GitHub Release with
+Releases are automated. Every push to `main` runs CI on Linux, macOS and Windows
+(gofmt, `go vet`, race-enabled tests, build). Separately, the release workflow
+repeats vet and the tests on Linux; if they pass, it computes the next
+[semantic version](https://semver.org) and publishes a GitHub Release with
 cross-compiled binaries (linux/darwin/windows, amd64/arm64) and a
 `checksums.txt`.
 
