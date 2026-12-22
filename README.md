@@ -8,12 +8,13 @@ third-party dependencies** — everything is built on the standard library,
 including hand-assembled IPv4/TCP packets, a from-scratch PBKDF2 key derivation,
 and a small command-tree framework.
 
-It bundles four groups of tools:
+It bundles five groups of tools:
 
 | Group    | What it does                                                            |
 | -------- | ----------------------------------------------------------------------- |
 | `stress` | Load / resilience testing for infrastructure you own (HTTP, TCP, UDP, ICMP, raw SYN) |
 | `cert`   | Generate and inspect X.509 certificates (self-signed CAs, leaf/server certs, RSA/ECDSA/Ed25519) |
+| `tls`    | Show what your servers present: TLS version, cipher, certificate chain, days until expiry |
 | `crypto` | Hashing, secure random, AES-256-GCM passphrase encryption, RSA keygen + OAEP |
 | `net`    | Read-only diagnostics: TCP port scan, latency ping, uptime monitor, DNS lookups, interface listing |
 
@@ -104,6 +105,40 @@ netforge cert inspect -file server.pem
 ```
 
 Key types: `rsa`, `rsa4096`, `ecdsa` (P-256), `p384`, `ed25519`.
+
+### tls — inspect your own servers
+
+```bash
+# Version, cipher suite, ALPN and certificate chain, and whether it verifies
+netforge tls connect example.com:443
+
+# A server that uses your own CA, reached by address
+netforge tls connect 192.168.1.10:8443 -ca ca.pem -servername api.dev.local
+
+# Days left per server; exits with 1 if any has fewer than 21, or cannot be checked
+netforge tls expiry example.com:443 192.168.1.10:8443 -warn 21
+```
+
+Both commands take `-servername`, `-ca`, `-timeout` (milliseconds) and `-json`. They
+make one normal handshake per server and send no data.
+
+- `connect` shows certificates that do not verify, marks them `NOT VERIFIED`, gives the
+  reason, and exits with 1.
+- `expiry` checks the server's own certificate, not the rest of the chain. It marks
+  unverified ones but only fails on the time left, so self-signed servers can be
+  monitored. In cron, add `> /dev/null` to hear only about problems.
+- `-ca` replaces the system's trusted certificates. For a self-signed server, pass its
+  own certificate.
+
+**With `cert`:** create a certificate with `cert server`, install it, then confirm that
+the server really presents it with `tls connect host:port -ca ca.pem`.
+
+**With [sluice](https://github.com/devarashs/sluice):** sluice pins a server by its
+certificate file and logs the fingerprint at startup. `tls connect` prints the
+fingerprint in the same format (`sha256:AB:CD:...`), so you can compare the two. A
+sluice certificate is self-signed, so pass the pinned file: `-ca receiver.crt`. If only
+the host name check fails, pass a name from the certificate with `-servername`; sluice
+itself ignores names.
 
 ### crypto — everyday cryptography
 
