@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/devarashs/netforge/internal/atomicfile"
 	"github.com/devarashs/netforge/internal/cli"
 )
 
@@ -72,25 +73,27 @@ func serialNumber() (*big.Int, error) {
 	return rand.Int(rand.Reader, limit)
 }
 
-// writePEM writes a single PEM block to path with the given permission.
-func writePEM(path, blockType string, der []byte, perm os.FileMode) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
+// writePair writes <base>.pem and <base>.key. The key comes last: should replacing
+// it fail, the previous key, which may be a CA's, still exists.
+func writePair(base string, certDER []byte, key crypto.PrivateKey) error {
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	return pem.Encode(f, &pem.Block{Type: blockType, Bytes: der})
+	return atomicfile.WriteAll(
+		atomicfile.File{Path: base + ".pem", Data: encodePEM("CERTIFICATE", certDER), Perm: 0o644},
+		atomicfile.File{Path: base + ".key", Data: encodePEM("PRIVATE KEY", keyDER), Perm: 0o600},
+	)
 }
 
-func writeKey(path string, key crypto.PrivateKey) error {
-	der, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil {
-		return err
-	}
-	return writePEM(path, "PRIVATE KEY", der, 0o600)
+func encodePEM(blockType string, der []byte) []byte {
+	return pem.EncodeToMemory(&pem.Block{Type: blockType, Bytes: der})
 }
 
-func parseHosts(dns, ips string) ([]string, []net.IP) {
+// parseHosts splits the comma-separated -dns and -ip values. An invalid address
+// is an error: leaving it out would issue a certificate that lacks a name the
+// user asked for.
+func parseHosts(dns, ips string) ([]string, []net.IP, error) {
 	var names []string
 	var addrs []net.IP
 	for _, d := range strings.Split(dns, ",") {
@@ -100,12 +103,14 @@ func parseHosts(dns, ips string) ([]string, []net.IP) {
 	}
 	for _, s := range strings.Split(ips, ",") {
 		if s = strings.TrimSpace(s); s != "" {
-			if ip := net.ParseIP(s); ip != nil {
-				addrs = append(addrs, ip)
+			ip := net.ParseIP(s)
+			if ip == nil {
+				return nil, nil, fmt.Errorf("invalid IP address %q in -ip", s)
 			}
+			addrs = append(addrs, ip)
 		}
 	}
-	return names, addrs
+	return names, addrs, nil
 }
 
 func caCmd() *cli.Command {
@@ -145,10 +150,7 @@ func caCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
-			if err := writePEM(*out+".pem", "CERTIFICATE", der, 0o644); err != nil {
-				return err
-			}
-			if err := writeKey(*out+".key", priv); err != nil {
+			if err := writePair(*out, der, priv); err != nil {
 				return err
 			}
 			fmt.Printf("wrote CA certificate %s.pem and private key %s.key\n", *out, *out)
@@ -175,6 +177,10 @@ func serverCmd() *cli.Command {
 			if err := fs.Parse(args); err != nil {
 				return err
 			}
+			names, addrs, err := parseHosts(*dns, *ips)
+			if err != nil {
+				return err
+			}
 
 			priv, pub, err := generateKey(*keyType)
 			if err != nil {
@@ -184,7 +190,6 @@ func serverCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
-			names, addrs := parseHosts(*dns, *ips)
 			tmpl := &x509.Certificate{
 				SerialNumber: serial,
 				Subject:      pkix.Name{CommonName: *cn, Organization: []string{*org}},
@@ -214,10 +219,7 @@ func serverCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
-			if err := writePEM(*out+".pem", "CERTIFICATE", der, 0o644); err != nil {
-				return err
-			}
-			if err := writeKey(*out+".key", priv); err != nil {
+			if err := writePair(*out, der, priv); err != nil {
 				return err
 			}
 			signedBy := "self-signed"

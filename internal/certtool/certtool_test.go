@@ -241,3 +241,50 @@ func TestInspect(t *testing.T) {
 		t.Error("inspect without -file succeeded")
 	}
 }
+
+func TestServerRejectsInvalidIP(t *testing.T) {
+	for _, bad := range []string{"10.0.0.300", "localhost", "10.0.0.0/8"} {
+		dir := t.TempDir()
+		err := run("server", "-ip", "127.0.0.1, "+bad, "-out", filepath.Join(dir, "server"))
+		if err == nil || !strings.Contains(err.Error(), bad) {
+			t.Errorf("-ip %s: err = %v, want one that names the bad value", bad, err)
+		}
+		if files, _ := os.ReadDir(dir); len(files) != 0 {
+			t.Errorf("-ip %s: files were written despite the error", bad)
+		}
+	}
+}
+
+func TestServerWithoutIPs(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "server")
+	mustRun(t, "server", "-ip", "", "-out", base)
+	if ips := loadPair(t, base).IPAddresses; len(ips) != 0 {
+		t.Errorf("IP addresses = %v, want none", ips)
+	}
+}
+
+// If the key cannot be written, the certificate must not change either: the two
+// would no longer match.
+func TestFailedKeyKeepsCertificate(t *testing.T) {
+	for _, cmd := range []string{"ca", "server"} {
+		t.Run(cmd, func(t *testing.T) {
+			dir := t.TempDir()
+			base := filepath.Join(dir, "out")
+			if err := os.WriteFile(base+".pem", []byte("keep me"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(base+".key", 0o700); err != nil { // a folder cannot be overwritten
+				t.Fatal(err)
+			}
+			if err := run(cmd, "-out", base); err == nil {
+				t.Error("expected an error")
+			}
+			if got, err := os.ReadFile(base + ".pem"); err != nil || string(got) != "keep me" {
+				t.Errorf("the certificate changed to %q (%v)", got, err)
+			}
+			if files, _ := os.ReadDir(dir); len(files) != 2 {
+				t.Errorf("files left behind: %v", files)
+			}
+		})
+	}
+}

@@ -24,6 +24,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/devarashs/netforge/internal/atomicfile"
 	"github.com/devarashs/netforge/internal/cli"
 )
 
@@ -259,14 +260,15 @@ func rsaKeygenCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
-			if err := writePEMFile(*out+".pem", "PRIVATE KEY", privDER, 0o600); err != nil {
-				return err
-			}
 			pubDER, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
 			if err != nil {
 				return err
 			}
-			if err := writePEMFile(*out+".pub.pem", "PUBLIC KEY", pubDER, 0o644); err != nil {
+			err = atomicfile.WriteAll(
+				atomicfile.File{Path: *out + ".pem", Data: encodePEM("PRIVATE KEY", privDER), Perm: 0o600},
+				atomicfile.File{Path: *out + ".pub.pem", Data: encodePEM("PUBLIC KEY", pubDER), Perm: 0o644},
+			)
+			if err != nil {
 				return err
 			}
 			fmt.Printf("wrote private key %s.pem and public key %s.pub.pem\n", *out, *out)

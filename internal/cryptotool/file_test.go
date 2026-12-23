@@ -237,3 +237,37 @@ func TestFailedDecryptKeepsExistingOutput(t *testing.T) {
 		t.Errorf("failed decrypt changed the existing output file to %q", got)
 	}
 }
+
+func TestRSAKeygenWritesBothOrNeither(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "id")
+	if err := os.WriteFile(base+".pem", []byte("keep me"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(base+".pub.pem", 0o700); err != nil { // a folder cannot be overwritten
+		t.Fatal(err)
+	}
+	if err := run("rsa-keygen", "-bits", "2048", "-out", base); err == nil {
+		t.Error("expected an error")
+	}
+	if got, err := os.ReadFile(base + ".pem"); err != nil || string(got) != "keep me" {
+		t.Errorf("the private key changed to %q (%v)", got, err)
+	}
+
+	if err := os.Remove(base + ".pub.pem"); err != nil {
+		t.Fatal(err)
+	}
+	if err := run("rsa-keygen", "-bits", "2048", "-out", base); err != nil {
+		t.Fatal(err)
+	}
+	pub, err := loadRSAPublic(base + ".pub.pem")
+	if err != nil {
+		t.Fatal(err)
+	}
+	priv, err := loadRSAPrivate(base + ".pem")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !priv.PublicKey.Equal(pub) {
+		t.Error("the keys do not match")
+	}
+}
