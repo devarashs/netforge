@@ -115,7 +115,7 @@ netforge tls connect example.com:443
 # A server that uses your own CA, reached by address
 netforge tls connect 192.168.1.10:8443 -ca ca.pem -servername api.dev.local
 
-# Days left per server; exits with 1 if any has fewer than 21, or cannot be checked
+# Days left per server; exits with 1 if any has fewer than 21
 netforge tls expiry example.com:443 192.168.1.10:8443 -warn 21
 ```
 
@@ -124,9 +124,13 @@ make one normal handshake per server and send no data.
 
 - `connect` shows certificates that do not verify, marks them `NOT VERIFIED`, gives the
   reason, and exits with 1.
-- `expiry` checks the server's own certificate, not the rest of the chain. It marks
-  unverified ones but only fails on the time left, so self-signed servers can be
-  monitored. In cron, add `> /dev/null` to hear only about problems.
+- `expiry` checks the server's own certificate, not the rest of the chain. It exits with 1
+  if a certificate has fewer than `-warn` days left (default 14), has expired, is not valid
+  yet, or could not be read. In cron, add `> /dev/null` to hear only about those problems.
+- **`expiry` exits with 0 for certificates that do not verify** (unknown CA or wrong name),
+  as long as the dates are fine, so that self-signed servers can be monitored. The output
+  marks them `NOT VERIFIED`, but a cron job that looks only at the exit code will not
+  notice. Use `connect` to check that.
 - `-ca` replaces the system's trusted certificates. For a self-signed server, pass its
   own certificate.
 

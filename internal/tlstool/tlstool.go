@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 	"unicode"
+	"unicode/utf16"
 
 	"github.com/devarashs/netforge/internal/cli"
 )
@@ -211,6 +212,17 @@ func (r *report) write(w io.Writer) {
 	}
 }
 
+// expiryNote ends the help text of 'tls expiry'.
+const expiryNote = `
+The exit code is 1 if a certificate has too few days left, has expired, is not
+valid yet, or could not be read.
+
+It is 0 for a certificate that does NOT VERIFY (unknown CA or wrong name), as
+long as the dates are fine. The output marks these, but a script or cron job
+that looks only at the exit code will not notice. Use 'tls connect', which
+exits with 1, to check that.
+`
+
 func expiryCmd() *cli.Command {
 	return &cli.Command{
 		Name:  "expiry",
@@ -218,6 +230,11 @@ func expiryCmd() *cli.Command {
 		Run: func(args []string) error {
 			var o options
 			fs := newFlagSet("tls expiry", "host:port...", &o)
+			usage := fs.Usage
+			fs.Usage = func() {
+				usage()
+				fmt.Fprint(fs.Output(), expiryNote)
+			}
 			warn := fs.Int("warn", 14, "fail when fewer than this many days are left")
 			targets, err := parseArgs(fs, args)
 			if err != nil {
@@ -246,6 +263,7 @@ const (
 	statusOK      = "ok"
 	statusWarn    = "warn"
 	statusExpired = "expired"
+	statusNotYet  = "not-yet-valid"
 	statusError   = "error"
 )
 
@@ -262,9 +280,9 @@ type expiryResult struct {
 }
 
 // expiry checks targets concurrently and prints them in the order given. It
-// returns an error unless every certificate was read and has at least warn
-// days left. An unverified certificate is marked but is not a failure, because
-// self-signed ones are normal on private networks.
+// returns an error unless every certificate was read, is valid today and has at
+// least warn days left. An unverified certificate is marked but is not a failure,
+// because self-signed ones are normal on private networks.
 // Targets that an interruption left unchecked are listed as errors, so that the
 // output never looks complete when it is not.
 func expiry(ctx context.Context, w io.Writer, in *inspector, targets []string, warn int, asJSON bool) error {
@@ -323,6 +341,8 @@ func newExpiryResult(target string, r *report, err error, warn int) *expiryResul
 	switch {
 	case leaf.DaysLeft < 0:
 		res.Status = statusExpired
+	case leaf.NotBefore.After(time.Now()):
+		res.Status = statusNotYet
 	case leaf.DaysLeft < warn:
 		res.Status = statusWarn
 	}
@@ -330,7 +350,7 @@ func newExpiryResult(target string, r *report, err error, warn int) *expiryResul
 }
 
 func (r *expiryResult) String() string {
-	s := fmt.Sprintf("%-30s %-8s", r.Target, strings.ToUpper(r.Status))
+	s := fmt.Sprintf("%-30s %-13s", r.Target, strings.ToUpper(r.Status))
 	if r.Status == statusError {
 		return s + " " + r.Error
 	}
@@ -349,9 +369,29 @@ func daysText(days int) string {
 }
 
 func writeJSON(w io.Writer, v any) error {
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	return enc.Encode(v)
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	_, err = io.WriteString(w, escapeJSON(data)+"\n")
+	return err
+}
+
+// escapeJSON escapes the invisible characters that encoding/json passes through,
+// such as C1 controls and bidirectional marks, for the same reason as printable.
+// They can only occur inside strings, so the document keeps its meaning.
+func escapeJSON(data []byte) string {
+	var b strings.Builder
+	for _, r := range string(data) {
+		if r == '\n' || unicode.IsPrint(r) {
+			b.WriteRune(r)
+			continue
+		}
+		for _, u := range utf16.AppendRune(nil, r) {
+			fmt.Fprintf(&b, `\u%04x`, u)
+		}
+	}
+	return b.String()
 }
 
 // printable replaces control characters. Certificate fields come from the

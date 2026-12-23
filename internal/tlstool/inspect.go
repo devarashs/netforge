@@ -70,11 +70,10 @@ func (r *report) verifyError() string {
 func (in *inspector) inspect(ctx context.Context, target string) (*report, error) {
 	name := in.serverName
 	if name == "" {
-		host, _, err := net.SplitHostPort(target)
-		if err != nil {
+		var err error
+		if name, err = hostName(target); err != nil {
 			return nil, err
 		}
-		name, _, _ = strings.Cut(host, "%") // an IPv6 zone is not part of the name
 	}
 
 	hctx, cancel := context.WithTimeout(ctx, in.timeout)
@@ -113,6 +112,17 @@ func (in *inspector) inspect(ctx context.Context, target string) (*report, error
 		r.Certificates = append(r.Certificates, describe(c, now))
 	}
 	return r, nil
+}
+
+// hostName returns the host of target, without the zone of an IPv6 address: that
+// is local to this machine and never part of a certificate.
+func hostName(target string) (string, error) {
+	host, _, err := net.SplitHostPort(target)
+	if err != nil {
+		return "", err
+	}
+	name, _, _ := strings.Cut(host, "%")
+	return name, nil
 }
 
 func (in *inspector) handshake(ctx context.Context, target, name string) (*tls.ConnectionState, error) {

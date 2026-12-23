@@ -3,9 +3,14 @@ package tlstool
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"math/big"
 	"net"
 	"os"
 	"path/filepath"
@@ -47,10 +52,16 @@ func serve(t *testing.T, ca string, certArgs ...string) (addr, certFile string) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	l, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{
+	return serveTLS(t, &tls.Config{
 		Certificates: []tls.Certificate{cert},
 		NextProtos:   []string{"http/1.1"},
-	})
+	}), base + ".pem"
+}
+
+// serveTLS starts a TLS server on 127.0.0.1 and returns its address.
+func serveTLS(t *testing.T, config *tls.Config) string {
+	t.Helper()
+	l, err := tls.Listen("tcp", "127.0.0.1:0", config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +78,7 @@ func serve(t *testing.T, ca string, certArgs ...string) (addr, certFile string) 
 			}()
 		}
 	}()
-	return l.Addr().String(), base + ".pem"
+	return l.Addr().String()
 }
 
 // silent starts a server that accepts connections and never answers.
@@ -257,7 +268,7 @@ func TestCancelled(t *testing.T) {
 	if err := expiry(ctx, &out, in, targets, 0, false); err == nil || !strings.Contains(err.Error(), "interrupted") {
 		t.Errorf("expiry: err = %v, want interrupted", err)
 	}
-	if n := strings.Count(out.String(), " ERROR    interrupted\n"); n != len(targets) {
+	if n := strings.Count(out.String(), " ERROR         interrupted\n"); n != len(targets) {
 		t.Errorf("%d of %d unchecked targets are listed as interrupted:\n%s", n, len(targets), out.String())
 	}
 	if d := time.Since(start); d > testTimeout {
@@ -386,5 +397,140 @@ func TestCommandLine(t *testing.T) {
 		if err := run(c.args...); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%q: err = %v, want one containing %q", c.args, err, c.want)
 		}
+	}
+}
+
+// issue creates a certificate for cases that the cert commands do not offer. It
+// is signed by parent, or self-signed if parent is nil.
+func issue(t *testing.T, name string, notBefore time.Time, isCA bool, parent *tls.Certificate) *tls.Certificate {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(time.Now().UnixNano()),
+		Subject:               pkix.Name{CommonName: name},
+		NotBefore:             notBefore,
+		NotAfter:              time.Now().AddDate(0, 0, 90),
+		BasicConstraintsValid: true,
+		IsCA:                  isCA,
+		IPAddresses:           []net.IP{net.IPv4(127, 0, 0, 1)},
+	}
+	if isCA {
+		tmpl.KeyUsage = x509.KeyUsageCertSign
+	}
+	signer, signerKey := tmpl, any(key)
+	if parent != nil {
+		signer, signerKey = parent.Leaf, parent.PrivateKey
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, signer, &key.PublicKey, signerKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: leaf}
+}
+
+func trustingCert(cert *tls.Certificate) *inspector {
+	roots := x509.NewCertPool()
+	roots.AddCert(cert.Leaf)
+	return &inspector{roots: roots, timeout: testTimeout}
+}
+
+func TestExpiryNotYetValid(t *testing.T) {
+	cert := issue(t, "early", time.Now().Add(48*time.Hour), false, nil)
+	addr := serveTLS(t, &tls.Config{Certificates: []tls.Certificate{*cert}})
+	for _, asJSON := range []bool{false, true} {
+		var out bytes.Buffer
+		err := expiry(context.Background(), &out, trustingCert(cert), []string{addr}, 14, asJSON)
+		if err == nil || !strings.Contains(err.Error(), "1 of 1 targets") {
+			t.Errorf("err = %v, want a failure", err)
+		}
+		if asJSON {
+			contains(t, out.String(), `"status": "not-yet-valid"`)
+		} else {
+			contains(t, out.String(), " NOT-YET-VALID ")
+		}
+	}
+}
+
+// The server's certificate only leads to the root through the intermediate that
+// the server sends along.
+func TestIntermediateCertificates(t *testing.T) {
+	past := time.Now().Add(-time.Hour)
+	root := issue(t, "root", past, true, nil)
+	middle := issue(t, "middle", past, true, root)
+	leaf := issue(t, "leaf", past, false, middle)
+	in := trustingCert(root)
+
+	leafOnly := serveTLS(t, &tls.Config{Certificates: []tls.Certificate{*leaf}})
+	r, err := in.inspect(context.Background(), leafOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Verified {
+		t.Error("verified without the intermediate")
+	}
+
+	leaf.Certificate = append(leaf.Certificate, middle.Certificate[0])
+	r, err = in.inspect(context.Background(), serveTLS(t, &tls.Config{Certificates: []tls.Certificate{*leaf}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.Verified {
+		t.Errorf("not verified: %s", r.verifyError())
+	}
+	if len(r.Certificates) != 2 || r.Certificates[1].Subject != "CN=middle" {
+		t.Errorf("certificates: %+v", r.Certificates)
+	}
+}
+
+func TestServerNameIsSent(t *testing.T) {
+	cert := issue(t, "any", time.Now().Add(-time.Hour), false, nil)
+	names := make(chan string, 1)
+	addr := serveTLS(t, &tls.Config{GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+		names <- hello.ServerName
+		return cert, nil
+	}})
+	in := trustingCert(cert)
+	in.serverName = "web.test"
+	if _, err := in.inspect(context.Background(), addr); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-names; got != "web.test" {
+		t.Errorf("the server was asked for %q, want web.test", got)
+	}
+}
+
+func TestHostName(t *testing.T) {
+	for target, want := range map[string]string{
+		"web.test:443":         "web.test",
+		"192.0.2.1:443":        "192.0.2.1",
+		"[2001:db8::1]:443":    "2001:db8::1",
+		"[fe80::1%eth0]:443":   "fe80::1",
+		"[fe80::1%25eth0]:443": "fe80::1",
+	} {
+		if got, err := hostName(target); err != nil || got != want {
+			t.Errorf("hostName(%q) = %q, %v; want %q", target, got, err, want)
+		}
+	}
+}
+
+func TestJSONIsEscaped(t *testing.T) {
+	// DEL, a C1 control, a bidirectional override, a tag character outside the
+	// basic plane, and ordinary text that must stay readable.
+	subject := "CN=\x7f\u009b\u202e\U000e0041é"
+	var out bytes.Buffer
+	if err := writeJSON(&out, certInfo{Subject: subject}); err != nil {
+		t.Fatal(err)
+	}
+	contains(t, out.String(), `CN=\u007f\u009b\u202e\udb40\udc41é`)
+	var got certInfo
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || got.Subject != subject {
+		t.Errorf("decoded %q, %v; want %q", got.Subject, err, subject)
 	}
 }
