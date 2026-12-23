@@ -178,6 +178,28 @@ func TestPassphraseSource(t *testing.T) {
 	}
 }
 
+// testdata/nfe1.enc was written by the v0.1.2 code, before NFE2 existed.
+// Files like it must stay readable.
+func TestDecryptNFE1Fixture(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "nfe1.enc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(data, []byte("NFE1")) {
+		t.Fatalf("fixture starts with %q", data[:4])
+	}
+	got, err := decryptFile(t, data, testPass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "Encrypted by netforge v0.1.2 in the NFE1 format.\n"; string(got) != want {
+		t.Errorf("decrypted %q, want %q", got, want)
+	}
+	if _, err := decryptFile(t, data, "not the passphrase"); err == nil {
+		t.Error("decrypt accepted a wrong passphrase")
+	}
+}
+
 func TestOutputFileMode(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows has no Unix permission bits")
