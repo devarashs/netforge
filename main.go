@@ -1,6 +1,6 @@
 // netforge is a single-binary network and security toolkit: load/resilience
-// testing, X.509 certificate generation, everyday cryptography, and read-only
-// network diagnostics.
+// testing, X.509 certificate generation, TLS server inspection, everyday
+// cryptography, and read-only network diagnostics.
 //
 // The stress-testing commands are for infrastructure you own or are explicitly
 // authorized to test. They require the -i-am-authorized flag and use your real
@@ -19,6 +19,7 @@ import (
 	"github.com/devarashs/netforge/internal/cryptotool"
 	"github.com/devarashs/netforge/internal/nettool"
 	"github.com/devarashs/netforge/internal/stress"
+	"github.com/devarashs/netforge/internal/tlstool"
 )
 
 // Build metadata, injected at link time via -ldflags "-X main.version=...".
@@ -71,10 +72,11 @@ func main() {
 	root := &cli.Command{
 		Name:  "netforge",
 		Short: "network & security toolkit",
-		Long:  "netforge — stress testing, certificates, cryptography, and network diagnostics.\nRun 'netforge version' to print build information.",
+		Long:  "netforge — stress testing, certificates, TLS inspection, cryptography, and network diagnostics.\nRun 'netforge version' to print build information.",
 		Sub: []*cli.Command{
 			stress.Command(),
 			certtool.Command(),
+			tlstool.Command(),
 			cryptotool.Command(),
 			nettool.Command(),
 		},
